@@ -1,0 +1,8 @@
+* { font-family: "DejaVu Sans"; font-size: 15px; border: none; border-radius: 0; min-height: 0; }
+window#waybar { background: #14201c; color: #f1efe6; }
+#custom-apps, #custom-web, #custom-files, #custom-terminal, #custom-check,
+#network, #pulseaudio, #backlight, #battery, #clock, #custom-power { padding: 0 14px; }
+#custom-apps { background: #f0b541; color: #14201c; font-weight: bold; }
+#custom-apps:hover, #custom-web:hover, #custom-files:hover, #custom-terminal:hover, #custom-check:hover,
+#network:hover, #pulseaudio:hover, #custom-power:hover { background: #f1efe6; color: #14201c; }
+#battery.low { background: #c8452f; color: #ffffff; }

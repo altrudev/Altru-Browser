@@ -1,0 +1,5 @@
+# Tools that turn the system into an ISO and test-boot it.
+FROM docker.io/library/debian:trixie
+RUN apt-get update -q && apt-get install -qy --no-install-recommends squashfs-tools xorriso mtools \
+    dosfstools grub-common grub-pc-bin grub-efi-amd64-signed shim-signed \
+    qemu-system-x86 ovmf seabios netpbm socat python3 && apt-get clean

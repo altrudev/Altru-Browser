@@ -1,0 +1,16 @@
+{
+  "layer": "top", "position": "top", "height": 40, "spacing": 4,
+  "modules-left": ["custom/apps", "custom/web", "custom/files", "custom/terminal", "custom/check"],
+  "modules-right": ["network", "pulseaudio", "backlight", "battery", "clock", "custom/power"],
+  "custom/apps": { "format": "Apps", "tooltip": false, "on-click": "fuzzel" },
+  "custom/web": { "format": "Web", "tooltip": false, "on-click": "firefox-esr" },
+  "custom/files": { "format": "Files", "tooltip": false, "on-click": "thunar" },
+  "custom/terminal": { "format": "Terminal", "tooltip": false, "on-click": "foot" },
+  "custom/check": { "format": "Check laptop", "tooltip": false, "on-click": "foot -T Check altru-check" },
+  "network": { "format-wifi": "Wi-Fi: {essid}", "format-ethernet": "Cable connected", "format-linked": "Connecting", "format-disconnected": "Connect to Wi-Fi", "format-disabled": "Wi-Fi off", "tooltip": false, "on-click": "foot -T Wi-Fi nmtui connect" },
+  "pulseaudio": { "format": "Sound {volume}%", "format-muted": "Sound off", "tooltip": false, "on-click": "pavucontrol" },
+  "backlight": { "format": "Light {percent}%", "tooltip": false, "on-scroll-up": "brightnessctl -q set +5%", "on-scroll-down": "brightnessctl -q -n set 5%-" },
+  "battery": { "format": "Battery {capacity}%", "format-charging": "Charging {capacity}%", "tooltip": false, "states": { "low": 15 } },
+  "clock": { "format": "{:%a %d %b  %H:%M}", "tooltip": false },
+  "custom/power": { "format": "Power", "tooltip": false, "on-click": "altru-power" }
+}

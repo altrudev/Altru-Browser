@@ -1,0 +1,5 @@
+#!/bin/bash
+case $(printf 'Power off\nRestart\nCancel' | fuzzel --dmenu --lines 3 --prompt 'Power: ') in
+  'Power off') sudo systemctl poweroff;;
+  Restart) sudo systemctl reboot;;
+esac

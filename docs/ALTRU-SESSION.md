@@ -18,7 +18,7 @@ altru-session --profile dev --run "foot"  # VS Code, terminal, plus anything els
 
 | Area | Status |
 | --- | --- |
-| **Runs on the hardware** (DRM/KMS + libinput + libseat) | built, compile-verified; **needs the G700 test** |
+| **Runs on the hardware** (DRM/KMS + libinput + libseat) | tested in an emulator from the USB image; **needs the G700 test** |
 | **Runs inside a desktop** (winit window) | tested |
 | **Automatic layout:** first app is the main window, others stacked; launch order kept | tested |
 | **Keyboard control** (table below) | tested |
@@ -90,6 +90,8 @@ Wayland-only.
 - No display settings yet (resolution, scale, arrangement): preferred mode, left to right.
 
 ## G700 test plan
+
+Easiest: boot the USB image (`live/README.md`). The steps below are the manual way.
 
 Do this once, at the laptop itself (not over SSH).
 

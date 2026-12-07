@@ -1,0 +1,3 @@
+
+# Altru: the first screen starts the session.
+[ "$(tty)" = /dev/tty1 ] && [ -z "$ALTRU_STARTED" ] && exec altru-start

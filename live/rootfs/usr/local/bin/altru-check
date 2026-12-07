@@ -1,0 +1,37 @@
+#!/bin/bash
+# Checks this laptop and shows one page, made to be photographed.
+check() {
+clear
+g=$'\e[32m'; y=$'\e[33m'; b=$'\e[1m'; n=$'\e[0m'
+ok() { printf "  ${g}OK${n}    %-10s %s\n" "$1" "${2:0:90}"; }
+no() { printf "  ${y}CHECK${n} %-10s %s\n" "$1" "${2:0:90}"; }
+echo; echo "  ${b}Welcome to Altru${n}"; echo
+d=/sys/class/dmi/id; ok Laptop "$(cat $d/sys_vendor $d/product_name $d/product_version 2>/dev/null | paste -sd' ')"
+ok Processor "$(sed -n 's/^model name.*: //p' /proc/cpuinfo | head -1)"
+mem=$(awk '/MemTotal/{printf "%.1f", $2/1048576}' /proc/meminfo)
+awk "BEGIN{exit !($mem>=3.5)}" && ok Memory "$mem GB" || no Memory "$mem GB - keep to one or two apps"
+r=$(timeout 10 eglinfo -B -p wayland 2>/dev/null | sed -n 's/^OpenGL.*renderer: //p' | head -1)
+case $r in ""|*llvmpipe*|*softpipe*) no Graphics "slow mode (${r:-no answer})";; *) ok Graphics "$r";; esac
+m=$(for c in /sys/class/drm/card*-*; do [ "$(cat $c/status 2>/dev/null)" = connected ] && echo "${c##*/card?-} $(head -1 $c/modes)"; done | paste -sd,)
+[ -n "$m" ] && ok Screen "$m" || no Screen "no details"
+grep -qi 'touchpad\|synaptics\|elan' /proc/bus/input/devices && ok Touchpad found || no Touchpad "not seen (a USB mouse works)"
+s=$(sed -n 's/^ *[0-9]* \[.*\]: //p' /proc/asound/cards 2>/dev/null | paste -sd,)
+[ -n "$s" ] && ok Sound "$s" || no Sound "no sound card found"
+w=$(nmcli -t -f DEVICE,TYPE dev 2>/dev/null | sed -n 's/:wifi$//p' | head -1)
+[ -n "$w" ] && ok Wi-Fi "$w ready - click Connect to Wi-Fi at the top" || no Wi-Fi "$(lspci | sed -n 's/.*Network controller: /no driver for /p' | head -1 | grep . || echo 'no Wi-Fi card found')"
+curl -sfm 6 -o /dev/null https://deb.debian.org/ && ok Internet connected || no Internet "not connected yet"
+bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
+[ -n "$bat" ] && ok Battery "$bat%" || no Battery "none found"
+cat <<T
+
+  ${b}How to use it${n}
+  Click ${b}Apps${n} or ${b}Web${n} at the top.   Windows arrange themselves.
+  Windows key + Tab     next window
+  Windows key + Space   make this window the big one
+  Windows key + Q       close this window
+
+  ${y}Files you save disappear when you power off.${n}
+
+T
+}
+while check; do read -rsn1 -p "  Press any key to check again, or Windows key + Q to close. " || exit; done

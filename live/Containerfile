@@ -1,0 +1,41 @@
+# Altru Live: the whole system on the USB stick. Built by build.sh.
+FROM docker.io/library/rust:1-trixie AS session
+RUN apt-get update -q && apt-get install -qy --no-install-recommends pkg-config \
+    libwayland-dev libudev-dev libinput-dev libgbm-dev libseat-dev libxkbcommon-dev \
+    libdrm-dev libegl1-mesa-dev libgles-dev libpixman-1-dev
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p altru-session && strip target/release/altru-session
+
+FROM docker.io/library/debian:trixie
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i 's/^Components: .*/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
+ && rm -f /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/docker-* /usr/sbin/policy-rc.d \
+ && apt-get update -q && apt-get install -qy --no-install-recommends \
+    systemd-sysv systemd-timesyncd dbus dbus-user-session libpam-systemd udev kmod sudo polkitd \
+    initramfs-tools zstd busybox live-boot linux-image-amd64 zram-tools \
+    intel-microcode amd64-microcode firmware-linux-free firmware-misc-nonfree \
+    firmware-intel-graphics firmware-amd-graphics firmware-intel-sound firmware-sof-signed \
+    firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek \
+    network-manager wpasupplicant wireless-regdb iproute2 iputils-ping curl ca-certificates \
+    libgl1-mesa-dri libegl1 libgles2 libgbm1 libinput10 libseat1 libxkbcommon0 libpixman-1-0 xwayland mesa-utils \
+    pipewire pipewire-bin pipewire-pulse pipewire-alsa wireplumber alsa-utils alsa-ucm-conf pavucontrol rtkit \
+    foot fuzzel waybar firefox-esr thunar mousepad brightnessctl wl-clipboard \
+    fonts-dejavu-core fonts-noto-color-emoji fonts-noto-core adwaita-icon-theme hicolor-icon-theme xkb-data \
+    pciutils usbutils less nano tzdata libglib2.0-bin \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+COPY --from=session /src/target/release/altru-session /usr/local/bin/altru-session
+COPY live/rootfs/ /
+RUN useradd -m -s /bin/bash -G sudo,video,audio,input,render,netdev altru \
+ && passwd -d altru && passwd -l root \
+ && cat /etc/altru-profile >> /home/altru/.profile \
+ && chmod 440 /etc/sudoers.d/altru \
+ && printf 'ALGO=zstd\nPERCENT=50\n' > /etc/default/zramswap \
+ && ln -sf /usr/share/zoneinfo/America/Vancouver /etc/localtime \
+ && (cd /usr/share/applications && for a in thunar-bulk-rename foot-server footclient thunar-settings org.xfce.mousepad-settings; do \
+      [ -f $a.desktop ] && sed -i '/^\[Desktop Entry\]/a NoDisplay=true' $a.desktop; done; \
+    sed -i 's/^Name=.*/Name=Terminal/' foot.desktop; sed -i 's/^Name=.*/Name=Files/' thunar.desktop; sed -i 's/^Name=.*/Name=Text editor/' org.xfce.mousepad.desktop) \
+ && systemctl set-default multi-user.target \
+ && systemctl mask NetworkManager-wait-online.service apt-daily.timer apt-daily-upgrade.timer \
+ && rm -f /etc/machine-id && touch /etc/machine-id \
+ && update-initramfs -u -k all
