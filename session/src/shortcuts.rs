@@ -11,6 +11,9 @@
 //! | Super + Enter         | open a terminal                        |
 //! | Super + D             | open the app launcher                  |
 //! | Super + Q             | close this window (the app may ask)    |
+//! | Super + H, or tap Super| home screen                            |
+//! | Super + S             | one app at a time / side by side       |
+//! | Volume and brightness keys | what they say                     |
 //! | Ctrl + Alt + Backspace| leave Altru Session                    |
 //! | Ctrl + Alt + F1 … F12 | switch to a text console (on hardware) |
 
@@ -35,6 +38,15 @@ pub enum Action {
     OpenLauncher,
     Close,
     Quit,
+    /// Show the home screen (also: tap the Windows key).
+    Home,
+    /// One app at a time, or apps side by side.
+    ToggleSplit,
+    VolumeUp,
+    VolumeDown,
+    VolumeMute,
+    BrightnessUp,
+    BrightnessDown,
     /// Switch to virtual terminal N (hardware backend).
     SwitchVt(i32),
     /// A shortcut key being released: swallowed, does nothing.
@@ -54,6 +66,15 @@ const XK_BACKSPACE: u32 = 0xff08;
 const XK_TAB: u32 = 0xff09;
 const XK_RETURN: u32 = 0xff0d;
 const XK_KP_ENTER: u32 = 0xff8d;
+const XK_H: u32 = 0x0068;
+const XK_S: u32 = 0x0073;
+pub const XK_SUPER_L: u32 = 0xffeb;
+pub const XK_SUPER_R: u32 = 0xffec;
+const XF86_BRIGHTNESS_UP: u32 = 0x1008_ff02;
+const XF86_BRIGHTNESS_DOWN: u32 = 0x1008_ff03;
+const XF86_LOWER_VOLUME: u32 = 0x1008_ff11;
+const XF86_MUTE: u32 = 0x1008_ff12;
+const XF86_RAISE_VOLUME: u32 = 0x1008_ff13;
 const XF86_SWITCH_VT_1: u32 = 0x1008_fe01;
 const XF86_SWITCH_VT_12: u32 = 0x1008_fe0c;
 
@@ -63,6 +84,14 @@ pub fn action_for(mods: Mods, keysym: u32) -> Option<Action> {
     // The keymap turns Ctrl+Alt+F1…F12 into these symbols.
     if (XF86_SWITCH_VT_1..=XF86_SWITCH_VT_12).contains(&keysym) {
         return Some(Action::SwitchVt((keysym - XF86_SWITCH_VT_1 + 1) as i32));
+    }
+    match keysym {
+        XF86_RAISE_VOLUME => return Some(Action::VolumeUp),
+        XF86_LOWER_VOLUME => return Some(Action::VolumeDown),
+        XF86_MUTE => return Some(Action::VolumeMute),
+        XF86_BRIGHTNESS_UP => return Some(Action::BrightnessUp),
+        XF86_BRIGHTNESS_DOWN => return Some(Action::BrightnessDown),
+        _ => {}
     }
     if mods.ctrl && mods.alt && !mods.logo && keysym == XK_BACKSPACE {
         return Some(Action::Quit);
@@ -77,6 +106,8 @@ pub fn action_for(mods: Mods, keysym: u32) -> Option<Action> {
         XK_SPACE if !mods.shift => Some(Action::MakeMain),
         XK_RETURN | XK_KP_ENTER if !mods.shift => Some(Action::OpenTerminal),
         XK_Q | XK_Q_UPPER if !mods.shift => Some(Action::Close),
+        XK_H if !mods.shift => Some(Action::Home),
+        XK_S if !mods.shift => Some(Action::ToggleSplit),
         XK_D | XK_D_UPPER if !mods.shift => Some(Action::OpenLauncher),
         _ => None,
     }

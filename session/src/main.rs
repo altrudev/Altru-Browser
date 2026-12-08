@@ -14,6 +14,7 @@
 #![allow(irrefutable_let_patterns)]
 
 mod audio;
+mod control;
 mod drm;
 mod grabs;
 mod handlers;
@@ -33,8 +34,8 @@ pub type CalloopData = AltruSession;
 
 fn usage() {
     eprintln!(
-        "usage: altru-session [--profile studio|art|dev]... [--run \"command args\"]... [--latency low|default|FRAMES[@RATE]] [--backend auto|drm|winit]\n\
-         \n  studio  Ardour, qpwgraph, terminal\n  art     Krita, darktable, GIMP\n  dev     VS Code, terminal"
+        "usage: altru-session [--profile studio|art|dev]... [--run \"command args\"]... [--latency low|default|FRAMES[@RATE]] [--backend auto|drm|winit] [--one] [--no-x11]\n\
+         \n  studio  Ardour, qpwgraph, terminal\n  art     Krita, darktable, GIMP\n  dev     VS Code, terminal\n\n  --one     one app fills the screen at a time\n  --no-x11  don't start XWayland (saves memory; X11-only apps won't open)"
     );
 }
 
@@ -62,6 +63,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop: EventLoop<'static, CalloopData> = EventLoop::try_new()?;
     let display: Display<AltruSession> = Display::new()?;
     let mut data = AltruSession::new(&mut event_loop, display);
+
+    data.single = plan.single;
+    data.home = plan.single;
 
     // Inside another desktop: a window (winit). On a text console: the hardware.
     let nested =
@@ -93,11 +97,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         plan.apps
     };
     // Apps start once XWayland is ready, so X11-only programs find a display.
-    data.start_xwayland(&mut event_loop);
+    if let Err(error) = control::listen(&mut event_loop) {
+        eprintln!("altru-session: no control socket: {error}");
+    }
+    if plan.no_x11 {
+        data.launch_pending();
+    } else {
+        data.start_xwayland(&mut event_loop);
+    }
 
     // Send every reply to clients after each loop iteration. Redraws are
     // demand-driven, so replies must never wait for the next frame.
     let result = event_loop.run(None, &mut data, move |data| {
+        data.report_windows();
         let _ = data.display_handle.flush_clients();
     });
     if let audio::AudioMode::Fixed(_) = audio_mode {

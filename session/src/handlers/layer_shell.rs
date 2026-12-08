@@ -62,8 +62,8 @@ impl WlrLayerShellHandler for AltruSession {
             }
         }
         // A closed launcher hands the keyboard back to the windows.
-        if had_focus && !self.tiled.is_empty() {
-            self.focus_index(0);
+        if had_focus && !self.home {
+            self.focus_active();
         }
         self.retile();
     }

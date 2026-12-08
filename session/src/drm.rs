@@ -28,6 +28,7 @@ use smithay::{
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
         },
         egl::{EGLContext, EGLDevice, EGLDisplay},
+        input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             ImportDma, ImportMemWl,
@@ -186,7 +187,13 @@ pub fn init_drm(
     let input = LibinputInputBackend::new(libinput.clone());
     event_loop
         .handle()
-        .insert_source(input, |event, _, state| {
+        .insert_source(input, |mut event, _, state| {
+            // Touchpads: a tap is a click, as on any other laptop.
+            if let InputEvent::DeviceAdded { device } = &mut event
+                && device.config_tap_finger_count() > 0
+            {
+                let _ = device.config_tap_set_enabled(true);
+            }
             state.process_input_event(event);
             state.needs_redraw = true;
         })

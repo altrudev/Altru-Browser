@@ -9,9 +9,10 @@ use smithay::{
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::SERIAL_COUNTER,
+    wayland::shell::wlr_layer::Layer,
 };
 
-use crate::shortcuts::{Action, Mods, action_for};
+use crate::shortcuts::{Action, Mods, XK_SUPER_L, XK_SUPER_R, action_for};
 use crate::state::AltruSession;
 
 impl AltruSession {
@@ -28,7 +29,15 @@ impl AltruSession {
                     event.state(),
                     serial,
                     time,
-                    |_, modifiers, handle| {
+                    |state, modifiers, handle| {
+                        // The Windows key pressed and let go on its own means Home.
+                        let symbol = handle.modified_sym().raw();
+                        let is_super = symbol == XK_SUPER_L || symbol == XK_SUPER_R;
+                        if pressed {
+                            state.super_tap = is_super;
+                        } else if is_super && std::mem::take(&mut state.super_tap) {
+                            state.tapped_home = true;
+                        }
                         let mods = Mods {
                             logo: modifiers.logo,
                             shift: modifiers.shift,
@@ -45,6 +54,9 @@ impl AltruSession {
                 );
                 if let Some(action) = action {
                     self.run_action(action);
+                }
+                if std::mem::take(&mut self.tapped_home) && self.single {
+                    self.run_action(Action::Home);
                 }
             }
             InputEvent::PointerMotion { event, .. } => {
@@ -100,6 +112,7 @@ impl AltruSession {
                 pointer.frame(self);
             }
             InputEvent::PointerButton { event, .. } => {
+                self.super_tap = false;
                 let pointer = self.seat.get_pointer().unwrap();
                 let keyboard = self.seat.get_keyboard().unwrap();
 
@@ -109,7 +122,10 @@ impl AltruSession {
 
                 let button_state = event.state();
 
-                if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
+                let on_panel = self
+                    .layer_surface_under(pointer.current_location(), &[Layer::Overlay, Layer::Top])
+                    .is_some();
+                if ButtonState::Pressed == button_state && !pointer.is_grabbed() && !on_panel {
                     if let Some((window, _loc)) = self
                         .space
                         .element_under(pointer.current_location())

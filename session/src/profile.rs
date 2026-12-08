@@ -127,6 +127,10 @@ pub struct Plan {
     pub latency: Option<AudioMode>,
     /// `--backend drm|winit`, if given (default: decided by the environment).
     pub backend: Option<String>,
+    /// `--one`: one app fills the screen at a time.
+    pub single: bool,
+    /// `--no-x11`: don't start XWayland.
+    pub no_x11: bool,
 }
 
 impl Plan {
@@ -174,6 +178,8 @@ pub fn parse_args(args: &[String]) -> Plan {
                 },
                 _ => plan.errors.push(format!("{arg} needs a command")),
             },
+            "--one" => plan.single = true,
+            "--no-x11" => plan.no_x11 = true,
             "--backend" => match iter.next().map(String::as_str) {
                 Some(name @ ("drm" | "winit")) => plan.backend = Some(name.to_string()),
                 Some("auto") => plan.backend = None,

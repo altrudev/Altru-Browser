@@ -4,7 +4,7 @@ log=$HOME/altru-session.log
 export ALTRU_STARTED=1 MOZ_ENABLE_WAYLAND=1 XDG_CURRENT_DESKTOP=Altru XDG_SESSION_TYPE=wayland
 while :; do
   clear; echo "Starting Altru..."
-  altru-session --backend drm --run waybar --run "foot -T Welcome altru-check" >"$log" 2>&1
+  altru-session --backend drm --one --no-x11 --run altru-home >"$log" 2>&1
   code=$?
   clear
   if [ $code -eq 0 ]; then echo "Altru is closed."; else

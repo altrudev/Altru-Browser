@@ -1,0 +1,12 @@
+{ "policies": {
+  "DisableTelemetry": true, "DisableFirefoxStudies": true, "DisablePocket": true, "DontCheckDefaultBrowser": true,
+  "OverrideFirstRunPage": "", "OverridePostUpdatePage": "", "NoDefaultBookmarks": true,
+  "UserMessaging": { "WhatsNew": false, "ExtensionRecommendations": false, "FeatureRecommendations": false, "SkipOnboarding": true, "MoreFromMozilla": false },
+  "FirefoxHome": { "Search": true, "TopSites": true, "SponsoredTopSites": false, "Highlights": false, "Pocket": false, "SponsoredPocket": false, "Snippets": false },
+  "Preferences": {
+    "dom.ipc.processCount": { "Value": 2, "Status": "default" },
+    "dom.ipc.processPrelaunch.enabled": { "Value": false, "Status": "default" },
+    "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" },
+    "browser.cache.disk.enable": { "Value": false, "Status": "default" },
+    "browser.sessionstore.interval": { "Value": 60000, "Status": "default" }
+  } } }

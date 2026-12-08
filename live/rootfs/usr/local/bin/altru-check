@@ -5,7 +5,7 @@ clear
 g=$'\e[32m'; y=$'\e[33m'; b=$'\e[1m'; n=$'\e[0m'
 ok() { printf "  ${g}OK${n}    %-10s %s\n" "$1" "${2:0:90}"; }
 no() { printf "  ${y}CHECK${n} %-10s %s\n" "$1" "${2:0:90}"; }
-echo; echo "  ${b}Welcome to Altru${n}"; echo
+echo; echo "  ${b}Is everything working?${n}"; echo
 d=/sys/class/dmi/id; ok Laptop "$(cat $d/sys_vendor $d/product_name $d/product_version 2>/dev/null | paste -sd' ')"
 ok Processor "$(sed -n 's/^model name.*: //p' /proc/cpuinfo | head -1)"
 mem=$(awk '/MemTotal/{printf "%.1f", $2/1048576}' /proc/meminfo)
@@ -18,19 +18,18 @@ grep -qi 'touchpad\|synaptics\|elan' /proc/bus/input/devices && ok Touchpad foun
 s=$(sed -n 's/^ *[0-9]* \[.*\]: //p' /proc/asound/cards 2>/dev/null | paste -sd,)
 [ -n "$s" ] && ok Sound "$s" || no Sound "no sound card found"
 w=$(nmcli -t -f DEVICE,TYPE dev 2>/dev/null | sed -n 's/:wifi$//p' | head -1)
-[ -n "$w" ] && ok Wi-Fi "$w ready - click Connect to Wi-Fi at the top" || no Wi-Fi "$(lspci | sed -n 's/.*Network controller: /no driver for /p' | head -1 | grep . || echo 'no Wi-Fi card found')"
+[ -n "$w" ] && ok Wi-Fi "$w ready - click Get online at the top" || no Wi-Fi "$(lspci | sed -n 's/.*Network controller: /no driver for /p' | head -1 | grep . || echo 'no Wi-Fi card found')"
 curl -sfm 6 -o /dev/null https://deb.debian.org/ && ok Internet connected || no Internet "not connected yet"
 bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
 [ -n "$bat" ] && ok Battery "$bat%" || no Battery "none found"
 cat <<T
 
-  ${b}How to use it${n}
-  Click ${b}Apps${n} or ${b}Web${n} at the top.   Windows arrange themselves.
-  Windows key + Tab     next window
-  Windows key + Space   make this window the big one
-  Windows key + Q       close this window
-
-  ${y}Files you save disappear when you power off.${n}
+  ${b}Keys${n}
+  Windows key           home screen
+  Windows key + Tab     next app
+  Windows key + Q       close this app
+  Windows key + S       apps side by side, or one at a time
+  Windows key + Enter   terminal
 
 T
 }

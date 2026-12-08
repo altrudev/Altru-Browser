@@ -1,7 +1,8 @@
 # Altru Live
 
 A USB stick that starts a laptop straight into Altru Session. Debian 13 underneath,
-Altru Session on top, with a simple top bar, Firefox, files and a "Check laptop" page.
+Altru Session on top, with a home screen, one app at a time, Firefox, files, and an
+"Is everything working?" page (Sound button in the top bar).
 It doesn't install anything. Saved files are gone after power off.
 
 ```bash
@@ -21,3 +22,18 @@ Known gaps:
 
 Before giving the image to other people: it contains GPL software and vendor firmware,
 so publish it together with the matching source packages and licence notes.
+
+## Speed (8 Dec 2026)
+
+`bench.py`: emulator with 2 cores, 2 GB memory, software graphics, 25 MB/s stick. One run each.
+
+| | 7 Dec | 8 Dec |
+| --- | --- | --- |
+| Kernel start to usable screen | 19 s | 12 s |
+| Memory used, home screen | 361 MB | 368 MB |
+| Memory used, Firefox on Wikipedia | 907 MB | 906 MB |
+| Processor busy, home screen | 0.3% | 0.6% |
+| Processor busy, Firefox on Wikipedia | 7% | 18% |
+
+`ui_test.py` clicks through the interface at 1366x768 and 1024x600. Not tested yet: joining
+a Wi-Fi network, brightness and volume keys, touchpad tapping, sleep.

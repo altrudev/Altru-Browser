@@ -1,0 +1,258 @@
+#!/usr/bin/python3
+"""Altru home: the home screen, the top bar, and the Wi-Fi, sound and power cards.
+One small program, so an old laptop only pays for it once."""
+import os, socket, subprocess, threading, time
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("GtkLayerShell", "0.1")
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell as Layer, Pango
+
+HOME = os.path.expanduser("~")
+MAIN = [  # name, icon, command
+    ("Web", "altru-globe", ["firefox-esr"]),
+    ("Write", "document-edit", ["mousepad"]),
+    ("Files", "folder", ["thunar", HOME]),
+    ("Photos", "folder-pictures", ["thunar", HOME + "/Pictures"]),
+    ("Music", "folder-music", ["thunar", HOME + "/Music"]),
+    ("Videos", "folder-videos", ["thunar", HOME + "/Videos"]),
+]
+MORE = [
+    ("BoxLog", "What's in which box", ["firefox-esr", "https://altru.dev/apps/boxlog"]),
+    ("ParentPal", "Childcare notes", ["firefox-esr", "https://altru.dev/apps/parentpal"]),
+    ("More Altru apps", "altru.dev", ["firefox-esr", "https://altru.dev/apps"]),
+]
+NAMES = {"firefox-esr": "Web", "firefox": "Web", "thunar": "Files", "org.xfce.mousepad": "Write",
+         "mousepad": "Write", "foot": "Terminal", "org.xfce.ristretto": "Photos", "ristretto": "Photos", "mpv": "Player"}
+CSS = b"""
+* { font-family: "DejaVu Sans"; }
+.bar { background: #14201c; }
+.bar button, .bar label { color: #f1efe6; font-size: 15px; }
+.bar button { background: none; border: none; box-shadow: none; text-shadow: none; border-radius: 0; padding: 0 14px; min-height: 42px; }
+.bar button:hover, .bar button:focus { background: #2b3f37; }
+.bar button.here { box-shadow: inset 0 -4px #f0b541; }
+.bar button.homekey, .bar button.homekey label { background: #f0b541; color: #14201c; font-weight: bold; }
+.bar button.low, .bar button.low label { background: #b3361f; color: #fff; }
+.home { background: #f1efe6; }
+.home label, .card label { color: #14201c; }
+.home .time { font-size: 60px; font-weight: bold; }
+.home .day { font-size: 20px; }
+.home .head { font-size: 16px; color: #4b5c54; }
+.tile { background: #14201c; border: none; border-radius: 10px; box-shadow: none; text-shadow: none; min-width: 168px; min-height: 116px; }
+.tile label { color: #f1efe6; font-size: 20px; } .tile image { color: #f0b541; }
+.tile:hover { background: #2b3f37; } .tile:focus { box-shadow: 0 0 0 4px #c98a12; }
+.small { background: #e0ddcf; border: none; border-radius: 8px; box-shadow: none; text-shadow: none; padding: 10px 18px; }
+.small label { color: #14201c; font-size: 16px; } .small .sub { font-size: 13px; color: #4b5c54; }
+.small:hover { background: #d0ccba; } .small:focus { box-shadow: 0 0 0 3px #c98a12; }
+.go { background: #14201c; } .go label { color: #f1efe6; } .go:hover { background: #2b3f37; }
+.shade { background: rgba(20,32,28,.72); }
+.card { background: #f1efe6; border-radius: 12px; padding: 26px; }
+.card .title { font-size: 26px; font-weight: bold; } .card label { font-size: 17px; }
+.card .bad { color: #9c2c17; }
+.card entry { font-size: 18px; min-height: 44px; background: #fff; color: #14201c; }
+.card scale trough { min-height: 10px; } .card scale slider { min-width: 28px; min-height: 28px; } .card scale highlight { background: #c98a12; }
+.card scrolledwindow, .card list, .card viewport { background: none; }
+"""
+
+def run(*argv, timeout=8):
+    try: return subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error: return subprocess.CompletedProcess(argv, 1, "", str(error))
+def read(path):
+    try: return open(path).read().strip()
+    except OSError: return ""
+def later(work, done):
+    """Do slow work off the screen's thread, then show the result."""
+    threading.Thread(target=lambda: (lambda r: GLib.idle_add(lambda: done(r) and False))(work()), daemon=True).start()
+def css(widget, *names):
+    for n in names: widget.get_style_context().add_class(n)
+    return widget
+def label(text, *names, **props): return css(Gtk.Label(label=text, **props), *names)
+def button(text, act, *names):
+    b = css(Gtk.Button(), *names); b.add(label(text)); b.connect("clicked", lambda *_: act()); return b
+def open_app(argv): Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
+
+def tell(command):
+    try:
+        s = socket.socket(socket.AF_UNIX); s.settimeout(1)
+        s.connect(os.environ["XDG_RUNTIME_DIR"] + "/altru-session.sock"); s.sendall(command.encode()); s.close()
+    except OSError as error: print("session:", error)
+
+def panel(layer, edges, name):
+    w = css(Gtk.Window(), name); Layer.init_for_window(w); Layer.set_namespace(w, "altru-" + name); Layer.set_layer(w, layer)
+    for e in edges: Layer.set_anchor(w, e, True)
+    return w
+ALL = (Layer.Edge.TOP, Layer.Edge.BOTTOM, Layer.Edge.LEFT, Layer.Edge.RIGHT)
+
+# ---- cards ---------------------------------------------------------------
+class Card:
+    """A card over everything. Esc or a click outside closes it."""
+    open = None
+    def __init__(self, title, width=520):
+        if Card.open: Card.open.close()
+        Card.open = self
+        self.w = panel(Layer.Layer.OVERLAY, ALL, "shade"); Layer.set_exclusive_zone(self.w, -1)
+        Layer.set_keyboard_mode(self.w, Layer.KeyboardMode.EXCLUSIVE)
+        outside = Gtk.EventBox(visible_window=False); outside.connect("button-press-event", lambda *_: self.close())
+        self.w.add(outside)
+        inside = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER); inside.connect("button-press-event", lambda *_: True)
+        self.box = css(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14), "card"); self.box.set_size_request(width, -1)
+        inside.add(self.box); outside.add(inside); css(inside, "card")
+        self.w.connect("key-press-event", lambda _, e: e.keyval == Gdk.KEY_Escape and (self.close() or True))
+        self.box.add(label(title, "title", xalign=0))
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12); self.box.add(self.body)
+        self.box.add(button("Close", self.close, "small")); self.build(); self.w.show_all()
+    def build(self): pass
+    def clear(self):
+        for c in self.body.get_children(): c.destroy()
+    def close(self):
+        if Card.open is self: Card.open = None; self.w.destroy(); bar.refresh()
+
+def networks():
+    """[(name, signal, locked, connected)], strongest first, one line per name."""
+    out, best = run("nmcli", "-t", "-e", "yes", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "dev", "wifi", "list", "--rescan", "auto", timeout=25).stdout, {}
+    for line in out.splitlines():
+        used, signal, security, name = line.replace("\\:", "\0").split(":", 3)
+        name = name.replace("\0", ":").replace("\\\\", "\\")
+        row = (name, int(signal or 0), bool(security.strip("- ")), used == "*")
+        if name and (name not in best or (row[3], row[1]) > (best[name][3], best[name][1])): best[name] = row
+    return sorted(best.values(), key=lambda r: (not r[3], -r[1]))
+
+class Wifi(Card):
+    def __init__(self): super().__init__("Wi-Fi")
+    def build(self):
+        self.clear(); self.body.add(label("Looking for networks…", xalign=0)); self.body.show_all()
+        later(lambda: (run("nmcli", "-t", "-f", "TYPE", "dev").stdout, networks()), self.show)
+    def show(self, found):
+        if Card.open is not self: return
+        kinds, nets = found; self.clear()
+        if "wifi" not in kinds.split():
+            self.body.add(label("Altru can't use Wi-Fi on this laptop yet.\n\nPlug in a network cable, or connect your phone\nby USB and turn on USB tethering.", xalign=0))
+        elif not nets: self.body.add(label("No networks found. Is the Wi-Fi switch on?", xalign=0))
+        else:
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); scroll.set_min_content_height(min(340, 58 * len(nets)))
+            rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6); scroll.add(rows); self.body.add(scroll)
+            for name, signal, locked, used in nets[:20]:
+                b = css(Gtk.Button(), "small", *(["go"] if used else [])); line = Gtk.Box(spacing=12); b.add(line)
+                line.add(Gtk.Image.new_from_icon_name("network-wireless-signal-%s-symbolic" % ("excellent" if signal > 75 else "good" if signal > 50 else "ok" if signal > 25 else "weak"), Gtk.IconSize.LARGE_TOOLBAR))
+                line.add(label(name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=28))
+                line.pack_end(label("Connected" if used else "" if locked else "Open"), False, False, 0)
+                b.connect("clicked", lambda _, n=name, l=locked, u=used: None if u else self.ask(n) if l else self.join(n)); rows.add(b)
+        self.body.add(button("Look again", self.build, "small")); self.body.show_all()
+    def ask(self, name, problem=""):
+        self.clear(); self.body.add(label(f"Password for {name}", xalign=0, ellipsize=Pango.EllipsizeMode.END))
+        entry = Gtk.Entry(visibility=False); self.body.add(entry)
+        see = Gtk.CheckButton(label="Show password"); see.connect("toggled", lambda b: entry.set_visibility(b.get_active())); self.body.add(see)
+        if problem: self.body.add(label(problem, "bad", xalign=0))
+        go = lambda *_: entry.get_text() and self.join(name, entry.get_text())
+        entry.connect("activate", go); self.body.add(button("Connect", go, "small", "go")); self.body.add(button("Back", self.build, "small"))
+        self.body.show_all(); entry.grab_focus()
+    def join(self, name, password=None):
+        self.clear(); self.body.add(label(f"Connecting to {name}…", xalign=0)); self.body.show_all()
+        def work():
+            known = name in run("nmcli", "-t", "-f", "NAME", "con").stdout.splitlines()
+            r = run("nmcli", "-w", "40", "dev", "wifi", "connect", name, *(["password", password] if password else []), timeout=50)
+            if r.returncode and not known: run("nmcli", "con", "delete", name)  # don't keep a wrong password
+            return r
+        later(work, lambda r: self.joined(name, password, r))
+    def joined(self, name, password, r):
+        if Card.open is not self: return
+        if r.returncode == 0: self.build()
+        else: print(r.stderr); self.ask(name, "That didn't work. Check the password and try again.")
+
+class Settings(Card):
+    def __init__(self): super().__init__("Sound, light and text")
+    def slider(self, title, value, change):
+        self.body.add(label(title, xalign=0)); s = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0 if title == "Sound" else 5, 100, 5)
+        s.set_draw_value(False); s.set_value(value); s.connect("value-changed", lambda s: change(int(s.get_value()))); self.body.add(s)
+    def build(self):
+        self.slider("Sound", volume()[0], lambda v: (run("wpctl", "set-mute", SINK, "0"), run("wpctl", "set-volume", SINK, f"{v}%")))
+        lights = os.listdir("/sys/class/backlight") if os.path.isdir("/sys/class/backlight") else []
+        if lights:
+            p = "/sys/class/backlight/" + lights[0]
+            self.slider("Screen light", 100 * int(read(p + "/brightness") or 0) / max(1, int(read(p + "/max_brightness") or 1)), lambda v: run("brightnessctl", "-q", "set", f"{v}%"))
+        line = Gtk.Box(spacing=12); line.add(label("Text size")); self.body.add(line)
+        for name, size in (("Normal", 1.0), ("Big", 1.25), ("Very big", 1.5)):
+            line.pack_start(button(name, lambda s=size: SET.set_double("text-scaling-factor", s), "small"), True, True, 0)
+        self.body.add(button("Is everything working?", lambda: (self.close(), open_app(["foot", "-T", "Check", "altru-check"])), "small"))
+
+class Power(Card):
+    def __init__(self): super().__init__("Power", 360)
+    def build(self):
+        for name, argv in (("Power off", ["systemctl", "poweroff"]), ("Restart", ["systemctl", "reboot"]), ("Sleep", ["systemctl", "suspend"])):
+            self.body.add(button(name, lambda a=argv: (self.close(), open_app(a)), "small", *(["go"] if name == "Power off" else [])))
+
+SINK = "@DEFAULT_AUDIO_SINK@"
+def volume():
+    words = run("wpctl", "get-volume", SINK, timeout=3).stdout.split()
+    return (round(float(words[1]) * 100) if len(words) > 1 else 0, "[MUTED]" in words)
+
+# ---- bar -----------------------------------------------------------------
+class Bar:
+    def __init__(self):
+        self.w = panel(Layer.Layer.TOP, ALL[:1] + ALL[2:], "bar"); Layer.auto_exclusive_zone_enable(self.w)
+        row = Gtk.Box(); self.w.add(row); self.apps = Gtk.Box()
+        row.add(button("Home", lambda: tell("home"), "homekey")); row.pack_start(self.apps, True, True, 0)
+        self.power = button("Power", Power); self.clock = label(""); self.clock.set_margin_start(14); self.clock.set_margin_end(14)
+        self.battery = button("", Settings); self.battery.set_no_show_all(True)
+        self.sound = button("Sound", Settings); self.net = button("Wi-Fi", Wifi)
+        for x in (self.power, self.clock, self.battery, self.sound, self.net): row.pack_end(x, False, False, 0)
+        self.w.show_all(); self.refresh(); GLib.timeout_add_seconds(10, self.refresh)
+        GLib.timeout_add(200, self.watch)
+    def refresh(self):
+        self.clock.set_text(time.strftime("%H:%M")); home.tick()
+        later(lambda: (run("nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev").stdout, volume()), self.status); return True
+    def status(self, got):
+        net, (vol, muted) = got; up = [l.split(":", 2) for l in net.splitlines() if ":connected:" in l]
+        wifi = [l[2] for l in up if l[0] == "wifi"]; wired = any(l[0] in ("ethernet", "gsm") for l in up)
+        self.net.get_child().set_text(("Wi-Fi: " + wifi[0][:18]) if wifi else "Online by cable" if wired else "Get online")
+        self.sound.get_child().set_text("Sound off" if muted or not vol else f"Sound {vol}%")
+        for d in ("BAT0", "BAT1"):
+            p = f"/sys/class/power_supply/{d}/"; charge = read(p + "capacity")
+            if charge:
+                busy = read(p + "status") != "Discharging"; low = int(charge) <= 15 and not busy
+                self.battery.get_child().set_text(("Plug in: " if low else "Charging " if busy else "Battery ") + charge + "%")
+                (css(self.battery, "low") if low else self.battery.get_style_context().remove_class("low"))
+                self.battery.get_child().show(); self.battery.show(); break
+    def watch(self):
+        try:
+            self.sock = socket.socket(socket.AF_UNIX); self.sock.connect(os.environ["XDG_RUNTIME_DIR"] + "/altru-session.sock"); self.sock.sendall(b"watch")
+        except OSError: return True  # try again shortly
+        self.rest = b""; GLib.io_add_watch(self.sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.news); return False
+    def news(self, *_):
+        data = self.sock.recv(65536)
+        if not data: Gtk.main_quit(); return False
+        *lines, self.rest = (self.rest + data).split(b"\n")
+        if lines: self.windows(lines[-1].decode(errors="replace").split("\t"))
+        return True
+    def windows(self, f):
+        place, _mode, active, rest = f[0], f[1], f[2], f[3:]
+        self.w.hide() if place == "full" else self.w.show()
+        for c in self.apps.get_children(): c.destroy()
+        for i in range(len(rest) // 2):
+            name = NAMES.get(rest[2 * i].lower()) or rest[2 * i + 1] or rest[2 * i] or "App"
+            b = button(name[:16], lambda i=i: tell(f"focus {i}"), *(["here"] if place != "home" and active == str(i) else [])); self.apps.add(b)
+        self.apps.show_all()
+
+# ---- home ----------------------------------------------------------------
+class Home:
+    def __init__(self):
+        self.w = panel(Layer.Layer.BACKGROUND, ALL, "home"); Layer.set_keyboard_mode(self.w, Layer.KeyboardMode.NONE)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER); self.w.add(col)
+        self.time, self.day = label("", "time"), label("", "day"); top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); top.add(self.time); top.add(self.day); col.add(top)
+        grid = Gtk.Grid(row_spacing=14, column_spacing=14); col.add(grid)
+        for i, (name, icon, argv) in enumerate(MAIN):
+            b = css(Gtk.Button(), "tile"); inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.CENTER); b.add(inner)
+            image = Gtk.Image.new_from_icon_name(icon + "-symbolic", Gtk.IconSize.DIALOG); image.set_pixel_size(42); inner.add(image); inner.add(label(name))
+            b.connect("clicked", lambda _, a=argv: open_app(a)); grid.attach(b, i % 3, i // 3, 1, 1)
+        col.add(label("Altru apps", "head", xalign=0)); row = Gtk.Box(spacing=14, homogeneous=True); col.add(row)
+        for name, about, argv in MORE:
+            b = css(Gtk.Button(), "small"); inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); b.add(inner); inner.add(label(name)); inner.add(label(about, "sub"))
+            b.connect("clicked", lambda _, a=argv: open_app(a)); row.pack_start(b, True, True, 0)
+        if os.path.exists("/run/live/medium") or "boot=live" in read("/proc/cmdline"):
+            col.add(label("Running from USB: files you save disappear when you power off.", "head"))
+        self.tick(); self.w.show_all()
+    def tick(self): self.time.set_text(time.strftime("%H:%M")); self.day.set_text(time.strftime("%A, %B ") + str(time.localtime().tm_mday))
+
+for d in ("Pictures", "Music", "Videos", "Documents", "Downloads"): os.makedirs(f"{HOME}/{d}", exist_ok=True)
+SET = Gio.Settings.new("org.gnome.desktop.interface")
+style = Gtk.CssProvider(); style.load_from_data(CSS)
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+home = Home(); bar = Bar(); Gtk.main()

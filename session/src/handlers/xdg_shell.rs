@@ -11,7 +11,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             Resource,
-            protocol::{wl_seat, wl_surface::WlSurface},
+            protocol::{wl_output, wl_seat, wl_surface::WlSurface},
         },
     },
     utils::{Rectangle, Serial},
@@ -27,6 +27,7 @@ use smithay::{
 use crate::{
     AltruSession,
     grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
+    shortcuts::Action,
 };
 
 impl XdgShellHandler for AltruSession {
@@ -56,7 +57,48 @@ impl XdgShellHandler for AltruSession {
         if let Some(window) = closed {
             self.space.unmap_elem(&window);
         }
+        self.after_close();
+    }
+
+    fn title_changed(&mut self, _surface: ToplevelSurface) {
+        self.windows_changed = true;
+    }
+
+    fn app_id_changed(&mut self, _surface: ToplevelSurface) {
+        self.windows_changed = true;
+    }
+
+    /// "Minimize" has one place to go: the home screen.
+    fn minimize_request(&mut self, _surface: ToplevelSurface) {
+        if self.single {
+            self.run_action(Action::Home);
+        }
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _output: Option<wl_output::WlOutput>,
+    ) {
+        self.fullscreen = self
+            .tiled
+            .iter()
+            .find(|w| w.toplevel() == Some(&surface))
+            .cloned();
         self.retile();
+        if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if self.fullscreen.as_ref().and_then(|w| w.toplevel()) == Some(&surface) {
+            self.fullscreen = None;
+            self.retile();
+        }
+        if surface.is_initial_configure_sent() {
+            surface.send_configure();
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -80,6 +122,9 @@ impl XdgShellHandler for AltruSession {
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        if self.single {
+            return; // Windows fill the screen: nothing to drag.
+        }
         let seat = Seat::from_resource(&seat).unwrap();
 
         let wl_surface = surface.wl_surface();
@@ -112,6 +157,9 @@ impl XdgShellHandler for AltruSession {
         serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
+        if self.single {
+            return;
+        }
         let seat = Seat::from_resource(&seat).unwrap();
 
         let wl_surface = surface.wl_surface();

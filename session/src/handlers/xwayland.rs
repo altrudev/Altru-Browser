@@ -140,14 +140,14 @@ impl XwmHandler for AltruSession {
         if !surface.is_override_redirect() {
             let _ = surface.set_mapped(false);
         }
-        self.retile();
+        self.after_close();
     }
 
     fn destroyed_window(&mut self, _xwm: XwmId, surface: X11Surface) {
         if let Some(window) = self.x11_window(&surface) {
             self.remove_tiled_window(&window);
             self.space.unmap_elem(&window);
-            self.retile();
+            self.after_close();
         }
     }
 

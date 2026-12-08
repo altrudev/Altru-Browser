@@ -35,6 +35,9 @@ use crate::CalloopData;
 use crate::profile::{App, is_installed};
 use crate::shortcuts::{Action, cycle};
 
+/// PipeWire's name for the speakers in use.
+const SINK: &str = "@DEFAULT_AUDIO_SINK@";
+
 /// App launchers tried by Super+D, first installed wins. All use wlr-layer-shell.
 const LAUNCHERS: &[&[&str]] = &[&["fuzzel"], &["wofi", "--show", "drun"], &["bemenu-run"]];
 
@@ -46,6 +49,19 @@ pub struct AltruSession {
     pub space: Space<Window>,
     /// Windows in layout order: the first is the main (left) window.
     pub tiled: Vec<Window>,
+    /// One app fills the screen at a time; the others wait behind it.
+    pub single: bool,
+    /// The home screen is showing: windows are open but out of the way.
+    pub home: bool,
+    /// The window in front.
+    active: Option<Window>,
+    /// The window covering the whole screen, bar included (a video).
+    pub fullscreen: Option<Window>,
+    pub super_tap: bool,
+    pub tapped_home: bool,
+    /// Bars listening on the control socket, and whether to update them.
+    pub watchers: Vec<std::os::unix::net::UnixStream>,
+    pub windows_changed: bool,
     /// Launch position of each window in `tiled` (same order).
     tiled_rank: Vec<usize>,
     /// Process ids of the apps this session started, in launch order.
@@ -129,6 +145,14 @@ impl AltruSession {
 
             space,
             tiled: Vec::new(),
+            single: false,
+            home: false,
+            active: None,
+            fullscreen: None,
+            super_tap: false,
+            tapped_home: false,
+            watchers: Vec::new(),
+            windows_changed: false,
             tiled_rank: Vec::new(),
             launch_order: Vec::new(),
             audio_latency: None,
@@ -292,7 +316,17 @@ impl AltruSession {
         let Some(surface) = window.wl_surface().map(|s| s.into_owned()) else {
             return;
         };
+        self.active = Some(window.clone());
+        self.windows_changed = true;
+        if std::mem::take(&mut self.home) {
+            self.retile();
+        }
         self.space.raise_element(&window, true);
+        for other in &self.tiled {
+            if let Some(toplevel) = other.toplevel() {
+                toplevel.send_pending_configure();
+            }
+        }
         // X11 windows also need X11 focus and stacking.
         for other in &self.tiled {
             if let Some(x11) = other.x11_surface() {
@@ -351,14 +385,29 @@ impl AltruSession {
             }
             Action::Close => {
                 if let Some(index) = self.focused_index() {
-                    let window = &self.tiled[index];
-                    if let Some(toplevel) = window.toplevel() {
-                        toplevel.send_close();
-                    } else if let Some(x11) = window.x11_surface() {
-                        let _ = x11.close();
-                    }
+                    self.close_index(index);
                 }
             }
+            Action::Home => {
+                self.home = true;
+                self.fullscreen = None;
+                let keyboard = self.seat.get_keyboard().unwrap();
+                keyboard.set_focus(
+                    self,
+                    Option::<WlSurface>::None,
+                    SERIAL_COUNTER.next_serial(),
+                );
+                self.retile();
+            }
+            Action::ToggleSplit => {
+                self.single = !self.single;
+                self.retile();
+            }
+            Action::VolumeUp => self.run_tool(&["wpctl", "set-volume", "-l", "1", SINK, "5%+"]),
+            Action::VolumeDown => self.run_tool(&["wpctl", "set-volume", SINK, "5%-"]),
+            Action::VolumeMute => self.run_tool(&["wpctl", "set-mute", SINK, "toggle"]),
+            Action::BrightnessUp => self.run_tool(&["brightnessctl", "-q", "set", "+8%"]),
+            Action::BrightnessDown => self.run_tool(&["brightnessctl", "-q", "-n", "set", "8%-"]),
             Action::Quit => self.loop_signal.stop(),
             Action::SwitchVt(vt) => self.switch_vt(vt),
             Action::None => {}
@@ -366,6 +415,97 @@ impl AltruSession {
         if action != Action::None {
             println!("shortcut: {action:?}");
         }
+    }
+
+    fn run_tool(&mut self, argv: &[&str]) {
+        let argv: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+        if let Err(error) = self.launch(&argv) {
+            eprintln!("altru-session: {}: {error}", argv[0]);
+        }
+    }
+
+    /// Give the keyboard back to the window in front.
+    pub fn focus_active(&mut self) {
+        let index = self
+            .active
+            .as_ref()
+            .and_then(|active| self.tiled.iter().position(|w| w == active));
+        self.focus_index(index.unwrap_or(0));
+    }
+
+    /// Ask the window at layout position `index` to close.
+    pub fn close_index(&mut self, index: usize) {
+        let Some(window) = self.tiled.get(index) else {
+            return;
+        };
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.send_close();
+        } else if let Some(x11) = window.x11_surface() {
+            let _ = x11.close();
+        }
+    }
+
+    /// After a window closed: bring the next one forward, or show the home screen.
+    pub fn after_close(&mut self) {
+        if self
+            .fullscreen
+            .as_ref()
+            .is_some_and(|w| !self.tiled.contains(w))
+        {
+            self.fullscreen = None;
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|w| !self.tiled.contains(w))
+        {
+            self.active = None;
+            if self.tiled.is_empty() {
+                self.home = self.single;
+            } else if !self.home {
+                self.focus_index(self.tiled.len() - 1);
+            }
+        }
+        self.retile();
+    }
+
+    /// What the bar shows; see `crate::control`.
+    pub fn windows_line(&self) -> String {
+        let place = if self.home {
+            "home"
+        } else if self.fullscreen.is_some() {
+            "full"
+        } else {
+            "apps"
+        };
+        let active = self
+            .active
+            .as_ref()
+            .and_then(|active| self.tiled.iter().position(|w| w == active))
+            .map_or("-".to_string(), |index| index.to_string());
+        let mode = if self.single { "one" } else { "split" };
+        let mut line = format!("{place}\t{mode}\t{active}");
+        for window in &self.tiled {
+            let (id, title) = match (window.toplevel(), window.x11_surface()) {
+                (Some(toplevel), _) => with_states(toplevel.wl_surface(), |states| {
+                    let data = states.data_map.get::<XdgToplevelSurfaceData>();
+                    data.map(|data| {
+                        let data = data.lock().unwrap();
+                        (
+                            data.app_id.clone().unwrap_or_default(),
+                            data.title.clone().unwrap_or_default(),
+                        )
+                    })
+                    .unwrap_or_default()
+                }),
+                (_, Some(x11)) => (x11.class(), x11.title()),
+                _ => Default::default(),
+            };
+            let (id, title) = (crate::control::clean(&id), crate::control::clean(&title));
+            line.push_str(&format!("\t{id}\t{title}"));
+        }
+        line.push('\n');
+        line
     }
 
     /// Remove `window` from the layout.
@@ -392,6 +532,7 @@ impl AltruSession {
     /// Called when a window opens or closes and when the screen size changes.
     pub fn retile(&mut self) {
         self.needs_redraw = true;
+        self.windows_changed = true;
         let mut ranks = std::mem::take(&mut self.tiled_rank).into_iter();
         let mut kept_ranks = Vec::new();
         self.tiled.retain(|window| {
@@ -413,11 +554,29 @@ impl AltruSession {
         let mut geometry = layer_map_for_output(&output).non_exclusive_zone();
         geometry.loc += output_geometry.loc;
         let tiles = crate::layout::tiles(self.tiled.len(), geometry.size.w, geometry.size.h);
-        let many = self.tiled.len() > 1;
-        for (window, tile) in self.tiled.clone().into_iter().zip(tiles) {
+        let many = self.tiled.len() > 1 && !self.single;
+        for (window, mut tile) in self.tiled.clone().into_iter().zip(tiles) {
+            let full = self.fullscreen.as_ref() == Some(&window);
+            let mut geometry = geometry;
+            if full {
+                geometry = output_geometry;
+            }
+            if full || self.single {
+                tile = crate::layout::Tile {
+                    x: 0,
+                    y: 0,
+                    width: geometry.size.w,
+                    height: geometry.size.h,
+                };
+            }
             if let Some(toplevel) = window.toplevel() {
                 toplevel.with_pending_state(|state| {
                     state.size = Some((tile.width, tile.height).into());
+                    if full {
+                        state.states.set(xdg_toplevel::State::Fullscreen);
+                    } else {
+                        state.states.unset(xdg_toplevel::State::Fullscreen);
+                    }
                     // Tell apps they are tiled, so they drop shadows and rounded corners.
                     for edge in [
                         xdg_toplevel::State::TiledLeft,
@@ -455,7 +614,17 @@ impl AltruSession {
                     (tile.width, tile.height).into(),
                 ));
             }
-            self.space.map_element(window, location, false);
+            if self.home {
+                self.space.unmap_elem(&window);
+            } else {
+                self.space.map_element(window, location, false);
+            }
+        }
+        // Mapping restacks windows: keep the one in use in front.
+        if !self.home
+            && let Some(active) = self.active.clone().filter(|w| self.tiled.contains(w))
+        {
+            self.space.raise_element(&active, true);
         }
     }
 

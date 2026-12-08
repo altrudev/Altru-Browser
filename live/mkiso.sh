@@ -7,6 +7,8 @@ R=$W/root; I=$W/iso
 rm -f $R/.dockerenv $R/run/.containerenv $R/etc/resolv.conf
 echo altru > $R/etc/hostname; printf '127.0.0.1 localhost altru\n::1 localhost\n' > $R/etc/hosts
 cp $R/boot/vmlinuz-* $I/live/vmlinuz; cp $R/boot/initrd.img-* $I/live/initrd.img
+# Everything is up to date: skip systemd's first-boot rebuild jobs (3 s on an old laptop).
+touch $R/usr; touch -r $R/usr $R/etc/.updated $R/var/.updated
 mksquashfs $R $I/live/filesystem.squashfs -comp zstd -Xcompression-level 19 -b 1M -noappend -quiet -no-progress -e boot
 echo "Altru Live $(date -u +%F)" > $I/.disk/info
 cp /in/grub.cfg $I/boot/grub/grub.cfg
